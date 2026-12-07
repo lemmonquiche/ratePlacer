@@ -89,9 +89,9 @@ and prints the estimate, which should be close to 0.01:
 
 ```
 reads_used=3
-estimated_age=0.0077983155228159
-CI_lower=0.0031770157624604
-CI_upper=0.0124196152831714
+estimated_age=0.0077983053368832
+CI_lower=0.0031774245922622
+CI_upper=0.0124191860815042
 ```
 
 `reads_used=3` is expected. With `-r 1`, ratePlacer merges the reads on each branch into
@@ -245,7 +245,7 @@ See the Discussion of the paper for these and other limitations.
 ## Repository layout
 
 ```
-src/             C source for ratePlacer (RatePlacer.c, opt.h, minfunc.c) and gfl (get_frac_like.c)
+src/             C source for ratePlacer (RatePlacer.c, opt.h, brent.c) and gfl (get_frac_like.c)
 example/         Simulated example dataset, its generator and run script
 docs/            Usage, file format and pipeline documentation
 scripts/         Pipeline scripts: reference building, read processing, damage estimation
@@ -277,8 +277,9 @@ ratePlacer is released under the GNU General Public License v3.0; see [LICENSE](
 
 It includes code by others:
 
-- `src/minfunc.c`: Brent's minimization routines (Brent 1973), translated to C by
-  David L. Swofford.
+- `src/brent.c`: Brent's minimization routines `local_min` and `praxis` (Brent 1973),
+  adapted from John Burkardt's C versions of Brent's FORTRAN77 code, which are distributed
+  under the MIT license (the license text is in the file header).
 - The gamma-distribution and eigen-decomposition routines in `src/RatePlacer.c` and
   `src/get_frac_like.c`, written by Ziheng Yang.
 

@@ -1,11 +1,10 @@
 /*  opt.h
  *
- *  Optimizers used by ratePlacer: Brent's method in one dimension (Brent1D, via LocalMin) and
- *  in several dimensions (minimize_brent, via PrAxis), both from minfunc.c, plus a coarse
+ *  Optimizers used by ratePlacer: Brent's method in one dimension (Brent1D, via local_min) and
+ *  in several dimensions (minimize_brent, via praxis), both from brent.c, plus a coarse
  *  golden-section search (GoldenSection_rough).
  */
-#include "jph.h"
-#include "minfunc.h"
+#include "brent.h"
 
 #define INF DBL_MAX
 
@@ -94,7 +93,7 @@ static double Brent1D_bridge(double *x, void *extra_data)
 }
 
 /*
- * 1D Brent's method (LocalMin) with the same calling convention as GoldenSection.
+ * 1D Brent's method (local_min) with the same calling convention as GoldenSection.
  * Faster on smooth functions due to quadratic interpolation (superlinear convergence).
  * Drop-in replacement: result stored in newinvecter[1], returns minimum value.
  */
@@ -114,35 +113,15 @@ double Brent1D(double newinvecter[], double lowbound[], double upbound[], int n,
 	}
 
 	Brent1D_ctx ctx = {fun, otherstuff};
-	result = LocalMin(lowbound[1], upbound[1], sqrt(DBL_EPSILON), 1e-8,
-	                  Brent1D_bridge, &px, &ctx);
+	result = local_min(lowbound[1], upbound[1], sqrt(DBL_EPSILON), 1e-8,
+	                   Brent1D_bridge, &px, &ctx);
 
 	newinvecter[1] = px;
 	free(otherstuff);
 	return result;
 }
 
-double minimize_brent(double newinvecter[], int n, double (*fun)(double x[], void*), int maxIterations, void *extra_data) {
-    double minusLnL;
-
-    double *directions = (double*)malloc(sizeof(double) * n * n);
-    if (!directions)
-    {
-        printf ("Could not allocate directions (%lu)\n", sizeof(double) * n * n);
-        exit (1);
-    }
-    
-    double *powellWork = (double*)malloc(sizeof(double) * 6 * n);
-    if (!powellWork)
-    {
-        printf ("Could not allocate powellWork (%lu)\n", sizeof(double) * 6 * n);
-        exit (1);
-    }
-
-    minusLnL = PrAxis(TOLER_PASS_2, MAX_STEP_SIZE_2, n, newinvecter, *fun, directions, powellWork, maxIterations, extra_data);
-
-    free(directions);
-    free(powellWork);
-
-    return(minusLnL);
+double minimize_brent(double newinvecter[], int n, double (*fun)(double x[], void*), int maxIterations, void *extra_data)
+{
+	return praxis(TOLER_PASS_2, MAX_STEP_SIZE_2, n, newinvecter, fun, extra_data, maxIterations);
 }

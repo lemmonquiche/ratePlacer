@@ -221,10 +221,10 @@ toss_root_reads=0
 debug_placements=0
 input_reads=3
 reads_used=3
-estimated_age=0.0077983155228159
-likelihood=19278.1937129003454174
-CI_lower=0.0031770157624604
-CI_upper=0.0124196152831714
+estimated_age=0.0077983053368832
+likelihood=19278.1937129003781592
+CI_lower=0.0031774245922622
+CI_upper=0.0124191860815042
 ```
 
 | Key | Meaning |

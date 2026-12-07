@@ -52,8 +52,8 @@ DEBUG_CFLAGS := -O0 -g -fsanitize=address,undefined -fno-omit-frame-pointer
 
 GFL_SRC  := src/get_frac_like.c
 GFL_DEPS := $(GFL_SRC) src/tools.h
-RP_SRC   := src/RatePlacer.c src/minfunc.c
-RP_DEPS  := $(RP_SRC) src/tools.h src/opt.h src/minfunc.h src/jph.h
+RP_SRC   := src/RatePlacer.c src/brent.c
+RP_DEPS  := $(RP_SRC) src/tools.h src/opt.h src/brent.h
 
 .PHONY: all gfl ratePlacer example check install uninstall debug clean help
 

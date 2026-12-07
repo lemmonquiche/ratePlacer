@@ -1,0 +1,25 @@
+# Conda environment for the ratePlacer analysis pipeline (docs/pipeline.md).
+#
+#   conda env create -f environment.yml
+#   conda activate rateplacer
+#
+# gfl and ratePlacer themselves are built with `make` (see README.md). Cactus is installed
+# separately: https://github.com/ComparativeGenomicsToolkit/cactus
+name: rateplacer
+channels:
+  - conda-forge
+  - bioconda
+dependencies:
+  # Python scripts (steps 2, 3, 7, 8, 9 and maf_to_fasta.py)
+  - python>=3.10
+  - pysam
+  - numpy
+  - scipy
+  - matplotlib
+  # Reference tree and parameters (make_reference.R)
+  - r-base
+  - r-phangorn
+  - bioconductor-biostrings
+  # Read mapping and tree building
+  - bowtie2
+  - raxml=8.2          # 8.2.12 in the paper; 8.2.13 on Apple Silicon
