@@ -88,6 +88,7 @@ All options in the first two tables are required. Run `ratePlacer -h` to print t
 |--------|---------|-------------|
 | `-C`, `--coverage T` | `0.05f` | With `-r 1`, drops merged sequences that cover fewer reference sites than `T`. Write `T` as a fraction of the reference length (`0.05f`) or as a number of bases (`500b`). |
 | `-t`, `--threads N`  | 1 | Number of OpenMP threads. |
+| `-E`, `--error-rate E` | 0.01 | Per-base error rate for positions that are not in the error profile (0 < E < 0.75). For simulated error-free reads, use a small value such as `1e-8`. Exactly 0 is not allowed: merged reads that disagree at a site would then have zero likelihood. |
 | `-R`, `--write-reads`| off | With `-r 1`, writes the merged sequences to `PREFIX.reads`. |
 | `-T`, `--toss-root-reads` | off | Discards reads placed on the two branches directly below the root and writes them to `PREFIX.tossed`. |
 | `-b`, `--toss-branches FILE` | — | With `-T`, discards reads on the branches listed in `FILE` instead of the root branches. |
@@ -101,7 +102,7 @@ are diagnostics, or analyses of single reads.
 
 | Mode | Analysis | Output in `PREFIX.summary` |
 |------|----------|----------------------------|
-| **3** | **Sample age.** Finds the maximum-likelihood age shared by all reads, with a 95% confidence interval from the observed Fisher information. | `reads_used`, `estimated_age`, `likelihood`, `CI_lower`, `CI_upper` |
+| **3** | **Sample age.** Finds the maximum-likelihood age shared by all reads, with 95% confidence intervals from the observed Fisher information and from the likelihood ratio. | `reads_used`, `estimated_age`, `likelihood`, `CI_lower`, `CI_upper`, `LR_CI_lower`, `LR_CI_upper` |
 | 6 | Like mode 3, but keeps every read. The age is therefore bounded by the youngest branch top among the reads. | as mode 3 |
 | 9 | Like mode 3, but moves incompatible reads to their parent branch instead of dropping them. | as mode 3 |
 | 1 | Age and placement of each read, estimated separately. | One block per read |

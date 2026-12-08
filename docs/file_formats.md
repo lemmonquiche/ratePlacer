@@ -191,9 +191,9 @@ Each line is one read position:
 | 2 | Position within the read's aligned sequence (0-based, counting `-` characters). |
 | 3–6 | Natural-log likelihoods log P(observed base \| true base = A), (… = C), (… = G), (… = T). |
 
-- **Positions that are not listed** get a flat 1% error: log(0.99) if the true base equals
-  the observed base, and log(0.01/3) otherwise. An **empty file** therefore applies a 1%
-  error to every base.
+- **Positions that are not listed** get a flat error rate *E* (`-E`, default 0.01):
+  log(1 − *E*) if the true base equals the observed base, and log(*E*/3) otherwise. An
+  **empty file** therefore applies *E* to every base.
 - Entries that point at a gap or missing base are ignored, with a warning.
 - Lines can be in any order and must be shorter than 256 characters.
 
@@ -223,8 +223,10 @@ input_reads=3
 reads_used=3
 estimated_age=0.0077983053368832
 likelihood=19278.1937129003781592
-CI_lower=0.0031774245922622
-CI_upper=0.0124191860815042
+CI_lower=0.0031775633249988
+CI_upper=0.0124190473487676
+LR_CI_lower=0.0030636981712374
+LR_CI_upper=0.0123091935741976
 ```
 
 | Key | Meaning |
@@ -233,4 +235,5 @@ CI_upper=0.0124191860815042
 | `reads_used` | Number of sequences left after mode 3 drops incompatible reads. |
 | `estimated_age` | Maximum-likelihood sample age, in substitutions per site. |
 | `likelihood` | **Negative** log-likelihood at the estimate. |
-| `CI_lower`, `CI_upper` | 95% confidence interval from the observed Fisher information. |
+| `CI_lower`, `CI_upper` | 95% confidence interval from the observed Fisher information: estimate ± 1.96 SE, with `CI_lower` truncated at 0. `nan` if the interval could not be computed (a warning is printed). |
+| `LR_CI_lower`, `LR_CI_upper` | 95% likelihood-ratio (profile) interval: all ages whose log-likelihood is within χ²₁,₀.₉₅ / 2 ≈ 1.92 of the maximum. Can be asymmetric; `LR_CI_lower` is 0 when the likelihood at age ≈ 0 is within the cutoff. |

@@ -8,6 +8,11 @@ bin/
 
 # Ignore example output
 example/output/
+
+# Ignore simulation outputs (simulation/README.md)
+simulation/results/
+simulation/tree_conf/
+simulation/figures/
 scripts/tests
 
 # Ignore vim files

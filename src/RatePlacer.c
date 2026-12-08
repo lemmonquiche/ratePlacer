@@ -171,6 +171,7 @@ struct node
 #define MERGE_MODE_BP 1
 
 double merge_coverage_threshold = 0.05; // Default threshold
+double default_error_rate = 0.01; // -E: per-base error for positions not in the error profile
 int merge_coverage_mode = MERGE_MODE_FRACTION; // Default mode (fraction)
 
 struct node **trees;
@@ -3580,10 +3581,10 @@ void make_readfraclike()
 	int i;
 	double e, ec;
 
-	// TO DO: fix this with more reasonable general errors
-	// Should probably make this an option for users, so need to update
-	e = log(0.01 / 3.0);	 // Error for parts of sequence not covered by errorProfile, 0.01 probability of error and equal across bases?
-	ec = log(1.0000 - 0.01); // Correct probability 0.99
+	// Positions not covered by the error profile: error rate default_error_rate (-E, default
+	// 0.01), spread equally over the three other bases
+	e = log(default_error_rate / 3.0);
+	ec = log(1.0 - default_error_rate);
 
 	// readlike = malloc(numquery*(sizeof(double**)));
 
@@ -6375,56 +6376,176 @@ double getlike_ages_brent(double times, double parameters[7])
 }
 #endif
 
-// Gets Fisher information bounds for confidence interval
-// finite method for second derivative
-//(f(x+h) - 2f(x) + f(x-h))/h^2
-//  optAge is x, f(x) is optLik
-//  We are giving -lik, so remember (and test) to convert back again. Test if this is really needed
+// Half-width of the 95% confidence interval for the sample age from the Fisher information:
+//   SE = 1 / sqrt(f''(x)),  half-width = 1.96 * SE,
+// where f is the summed negative log-likelihood of the ages (getlike_ages, the same function the
+// age optimization minimizes) and f'' is a central second difference
+//   f''(x) ~ (f(x+h) - 2 f(x) + f(x-h)) / h^2.
+//
+// Choice of h: every evaluation of f re-optimizes each read's placement on its branch, and reads
+// whose best placement sits at a branch end add small kinks, so f is only smooth on a coarse
+// scale. A step that is tiny relative to the standard error (the old h = 4e-4 * age) mostly
+// measures that fine-scale structure and overestimates the curvature, which made intervals
+// several times too narrow for unmerged reads. Instead h is adapted until f rises by about
+// CI_TARGET_RISE log-units on average at x +/- h, i.e. h ~ 0.2 SE, where f is close to quadratic
+// and the estimate is stable. This usually takes two or three iterations.
+//
+// optLik is not used for the curvature: f(x) is recomputed with the same function as f(x +/- h).
+// Returns NAN (with a warning) if no interval can be computed.
+#define CI_TARGET_RISE 0.02 /* target rise of f at x +/- h, in log-likelihood units */
+#define CI_INFEASIBLE 1e8   /* getlike_ages returns >= 1e9 for ages the reads do not allow */
+#define CI_MAX_ITER 12
 double confidenceIntervalFisher(double **par, double optAge, double optLik, int readStart)
 {
-	// Step size for centered finite-difference second derivative.
-	// Optimal h ~ eps^(1/4) * |x| ~ 4e-4 * optAge; floor prevents
-	// catastrophic cancellation when optAge is very small.
-	double h = fmax(4e-4 * optAge, 1e-6), f_hx = 0.0, fx_h = 0.0, nSecondDeriv;
-	double eh0 = 3e-8;
-	int i;
+	double eh0 = 3e-8, p[3] = {readStart, 0.0, 0.0};
+	double f0, fp = 0.0, fm = 0.0, rise = 0.0, scale, d2;
+	double h = fmax(0.01 * optAge, 1e-6);
+	double best_h = -1.0, best_fp = 0.0, best_fm = 0.0, best_rise = 0.0;
+	int iter;
+	(void)par;
+	(void)optLik;
 
-	// Each thread handles one read and computes both f(x+h) and f(x-h) for it.
-	// testAge is _Thread_local so each thread sets its own copy safely.
-	#pragma omp parallel reduction(+:f_hx, fx_h) private(i)
+	f0 = getlike_ages(optAge, p);
+
+	for (iter = 0; iter < CI_MAX_ITER; iter++)
 	{
-		onDindic = 1;
-		#pragma omp for schedule(dynamic, 1)
-		for (i = readStart; i < (int)numquery; i++)
+		if (h > optAge - eh0) // keep x - h a valid (positive) age
+			h = 0.5 * optAge;
+		fp = getlike_ages(optAge + h, p);
+		fm = getlike_ages(optAge - h, p);
+		if (fp - f0 > CI_INFEASIBLE || fm - f0 > CI_INFEASIBLE) // stepped outside the allowed ages
 		{
-			double p[3], invector[3], lowbound[3], upbound[3];
-			double bl = bls[treeAssign[usedReads[i]]][assignments[usedReads[i]]];
-			p[0] = usedReads[i];
-			p[1] = treeAssign[usedReads[i]];
-			p[2] = assignments[usedReads[i]];
-
-			invector[1] = bl / 2.0;
-			lowbound[1] = eh0;
-			upbound[1] = bl - eh0;
-			testAge = optAge + h;
-			f_hx += Brent1D(invector, lowbound, upbound, 1, getlike_gamma_root_in_trifurcation_testAge, p, 3);
-
-			invector[1] = bl / 2.0;
-			lowbound[1] = eh0;
-			upbound[1] = bl - eh0;
-			testAge = optAge - h;
-			fx_h += Brent1D(invector, lowbound, upbound, 1, getlike_gamma_root_in_trifurcation_testAge, p, 3);
+			h *= 0.25;
+			continue;
 		}
+		rise = 0.5 * (fp + fm) - f0;
+		best_h = h;
+		best_fp = fp;
+		best_fm = fm;
+		best_rise = rise;
+		if (rise >= 0.5 * CI_TARGET_RISE && rise <= 2.0 * CI_TARGET_RISE)
+			break;
+		// For a quadratic, rise scales with h^2
+		scale = rise > 0.0 ? sqrt(CI_TARGET_RISE / rise) : 10.0;
+		h *= fmin(fmax(scale, 0.25), 10.0);
 	}
 
-	// printf("f(x-h): %.16f\nf(x+h):%.16f\nf(x) - f(x-h): %.16f\nf(x) - f(x+h): %.16f\nSec Deriv: %.16f\n", fx_h, f_hx, optLik - fx_h, optLik - f_hx, (2 * optLik - fx_h - f_hx)/(pow(h,2.0)));
+	if (best_h < 0.0)
+	{
+		printf("Warning: could not evaluate the likelihood around the age estimate; no confidence interval.\n");
+		return NAN;
+	}
+	h = best_h;
+	fp = best_fp;
+	fm = best_fm;
+	rise = best_rise;
+	if (rise < 0.1 * CI_TARGET_RISE)
+		printf("Warning: confidence interval may be unreliable (estimate is close to a bound of the allowed ages).\n");
 
-	//-1 * second derivative
-	nSecondDeriv = (f_hx - 2.0 * optLik + fx_h) / (h * h);
+	d2 = (fp - 2.0 * f0 + fm) / (h * h);
+	if (!(d2 > 0.0))
+	{
+		printf("Warning: likelihood is not curved upward at the estimate; no confidence interval.\n");
+		return NAN;
+	}
+	return (1.96 / sqrt(d2));
+}
 
-	// printf("%.16f\n", nSecondDeriv);
+// Lower end of the age confidence interval. The Fisher interval is symmetric, so est - halfWidth
+// can be negative; ages cannot, so it is truncated at 0.
+static double ci_lower_age(double est, double halfWidth)
+{
+	if (isnan(halfWidth)) // no interval; fmax would turn NaN into 0
+		return NAN;
+	return fmax(est - halfWidth, 0.0);
+}
 
-	return (1.96 / sqrt(nSecondDeriv));
+// Profile (likelihood-ratio) 95% confidence interval for the sample age, reported alongside the
+// Fisher interval. It contains every age whose negative log-likelihood f (getlike_ages, the
+// function the age optimization minimizes) is within LR_CI_RISE of f at the estimate, where
+// LR_CI_RISE = chi^2_{1,0.95} / 2. Unlike the Fisher interval it needs no derivative, may be
+// asymmetric, and is one-sided ([0, upper]) when the likelihood at age ~0 is within the cutoff.
+//
+// Each end is bracketed by stepping outward from the estimate, then located by regula falsi
+// (Illinois variant). Ages the reads do not allow (getlike_ages >= 1e9) count as outside the
+// interval; if the upper end is limited by them rather than by the cutoff, that limit is returned
+// with a warning. seGuess (the Fisher SE, may be NaN) only sets the initial step.
+// Sets *lower and *upper (NaN if an end cannot be found).
+#define LR_CI_RISE 1.9207294103470 /* qchisq(0.95, 1) / 2 */
+#define LR_CI_MAX_ITER 60
+
+// Root of g(x) = f(x) - target between a (g < 0) and b (g > 0); ga, gb are g at a and b.
+static double lr_ci_solve(double a, double ga, double b, double gb, double target, double *p, double tol)
+{
+	double x, gx;
+	int iter, side = 0;
+	for (iter = 0; iter < LR_CI_MAX_ITER && fabs(b - a) > tol; iter++)
+	{
+		if (gb > CI_INFEASIBLE) // b is outside the allowed ages: bisect
+			x = 0.5 * (a + b);
+		else
+			x = (a * gb - b * ga) / (gb - ga);
+		gx = getlike_ages(x, p) - target;
+		if (gx == 0.0)
+			return x;
+		if (gx < 0.0)
+		{
+			a = x;
+			ga = gx;
+			if (side == -1 && gb <= CI_INFEASIBLE)
+				gb *= 0.5; // Illinois: halve the stale end so it does not stall
+			side = -1;
+		}
+		else
+		{
+			b = x;
+			gb = gx;
+			if (side == 1)
+				ga *= 0.5;
+			side = 1;
+		}
+	}
+	return 0.5 * (a + b);
+}
+
+void likelihoodRatioInterval(double optAge, int readStart, double seGuess, double *lower, double *upper)
+{
+	double eh0 = 3e-8, p[3] = {readStart, 0.0, 0.0};
+	double f0 = getlike_ages(optAge, p), target = f0 + LR_CI_RISE;
+	double step, tol, x, gx, inner, ginner;
+	int iter;
+
+	step = (seGuess > 0.0 && isfinite(seGuess)) ? seGuess : fmax(0.1 * optAge, 1e-6);
+	tol = 1e-5 * step;
+
+	// Upper end: step outward until f exceeds the cutoff (or the ages become infeasible)
+	*upper = NAN;
+	inner = optAge;
+	ginner = f0 - target;
+	for (iter = 0; iter < LR_CI_MAX_ITER; iter++)
+	{
+		x = inner + step;
+		gx = getlike_ages(x, p) - target;
+		if (gx > 0.0)
+		{
+			*upper = lr_ci_solve(inner, ginner, x, gx, target, p, tol);
+			if (getlike_ages(*upper + 2.0 * tol, p) - target > CI_INFEASIBLE)
+				printf("Warning: likelihood-ratio upper bound is limited by the oldest age the reads allow, not by the likelihood.\n");
+			break;
+		}
+		inner = x;
+		ginner = gx;
+		step *= 2.0;
+	}
+	if (isnan(*upper))
+		printf("Warning: could not find the upper end of the likelihood-ratio interval.\n");
+
+	// Lower end: one-sided at 0 if the youngest allowed age is still within the cutoff
+	gx = getlike_ages(eh0, p) - target;
+	if (gx <= 0.0)
+		*lower = 0.0;
+	else
+		*lower = lr_ci_solve(optAge, f0 - target, eh0, gx, target, p, tol);
 }
 
 void maximize_like_jointly_for_all2D(double **par, int allTrees)
@@ -6608,11 +6729,18 @@ void maximize_like_jointly_for_all2D(double **par, int allTrees)
 	// Would need to be able to calculate the z-score from the user given value
 	// confI = 1.96 / sqrt(-secD);
 
-	fprintf(logfile, "Estimated age is %.16f with likelihood %.16f and 95%% confidence interval [%.16f,%.16f]\n", est_age, est_age_lik, est_age - confI, est_age + confI);
+	fprintf(logfile, "Estimated age is %.16f with likelihood %.16f and 95%% confidence interval [%.16f,%.16f]\n", est_age, est_age_lik, ci_lower_age(est_age, confI), est_age + confI);
 	fprintf(outfile, "estimated_age=%.16f\n", est_age);
 	fprintf(outfile, "likelihood=%.16f\n", est_age_lik);
-	fprintf(outfile, "CI_lower=%.16f\n", est_age - confI);
+	fprintf(outfile, "CI_lower=%.16f\n", ci_lower_age(est_age, confI));
 	fprintf(outfile, "CI_upper=%.16f\n", est_age + confI);
+	{
+		double lrLo, lrHi;
+		likelihoodRatioInterval(est_age, readStart, confI / 1.96, &lrLo, &lrHi);
+		fprintf(logfile, "Likelihood-ratio 95%% confidence interval [%.16f,%.16f]\n", lrLo, lrHi);
+		fprintf(outfile, "LR_CI_lower=%.16f\n", lrLo);
+		fprintf(outfile, "LR_CI_upper=%.16f\n", lrHi);
+	}
 	// printf("%.16f,%.16f\n", est_age, est_age_lik);
 
 	// confidenceSearch(bounds, chiValue, maxAge, est_age, -est_age_lik, p);
@@ -6837,11 +6965,18 @@ void maximize_like_jointly_for_all2D_reassign(double **par, int allTrees)
 	//}
 	//printf("\n");
 
-	fprintf(logfile, "Estimated age is %.16f with likelihood %.16f and 95%% confidence interval [%.16f,%.16f]\n", invectorL1[1], L1, invectorL1[1] - confI, invectorL1[1] + confI);
+	fprintf(logfile, "Estimated age is %.16f with likelihood %.16f and 95%% confidence interval [%.16f,%.16f]\n", invectorL1[1], L1, ci_lower_age(invectorL1[1], confI), invectorL1[1] + confI);
 	fprintf(outfile, "estimated_age=%.16f\n", invectorL1[1]);
 	fprintf(outfile, "likelihood=%.16f\n", L1);
-	fprintf(outfile, "CI_lower=%.16f\n", invectorL1[1] - confI);
+	fprintf(outfile, "CI_lower=%.16f\n", ci_lower_age(invectorL1[1], confI));
 	fprintf(outfile, "CI_upper=%.16f\n", invectorL1[1] + confI);
+	{
+		double lrLo, lrHi;
+		likelihoodRatioInterval(invectorL1[1], 0, confI / 1.96, &lrLo, &lrHi);
+		fprintf(logfile, "Likelihood-ratio 95%% confidence interval [%.16f,%.16f]\n", lrLo, lrHi);
+		fprintf(outfile, "LR_CI_lower=%.16f\n", lrLo);
+		fprintf(outfile, "LR_CI_upper=%.16f\n", lrHi);
+	}
 	// printf("%.16f,%.16f\n", est_age, est_age_lik);
 
 	// confidenceSearch(bounds, chiValue, maxAge, est_age, -est_age_lik, p);
@@ -6937,11 +7072,18 @@ void maximize_like_jointly_for_all_noDrop2D(double **par, int allTrees)
 	// Would need to be able to calculate the z-score from the user given value
 	// confI = 1.96 / sqrt(-secD);
 
-	fprintf(logfile, "Estimated age is %.16f with likelihood %.16f and 95%% confidence interval [%.16f,%.16f]\n", est_age, est_age_lik, est_age - confI, est_age + confI);
+	fprintf(logfile, "Estimated age is %.16f with likelihood %.16f and 95%% confidence interval [%.16f,%.16f]\n", est_age, est_age_lik, ci_lower_age(est_age, confI), est_age + confI);
 	fprintf(outfile, "estimated_age=%.16f\n", est_age);
 	fprintf(outfile, "likelihood=%.16f\n", est_age_lik);
-	fprintf(outfile, "CI_lower=%.16f\n", est_age - confI);
+	fprintf(outfile, "CI_lower=%.16f\n", ci_lower_age(est_age, confI));
 	fprintf(outfile, "CI_upper=%.16f\n", est_age + confI);
+	{
+		double lrLo, lrHi;
+		likelihoodRatioInterval(est_age, readStart, confI / 1.96, &lrLo, &lrHi);
+		fprintf(logfile, "Likelihood-ratio 95%% confidence interval [%.16f,%.16f]\n", lrLo, lrHi);
+		fprintf(outfile, "LR_CI_lower=%.16f\n", lrLo);
+		fprintf(outfile, "LR_CI_upper=%.16f\n", lrHi);
+	}
 
 	// confidenceSearch(bounds, chiValue, maxAge, est_age, -est_age_lik, p);
 	// printf("Estimated age is %.16f with likelihood %.16f and %.2f%% confidence interval [%.16f,%.16f]\n", est_age, est_age_lik, chiValue, bounds[0], bounds[2]);
@@ -7260,6 +7402,8 @@ static void print_usage(const char *prog)
 	printf("  -C/--coverage:     Minimum coverage to keep a merged read. Default '0.05f'.\n");
 	printf("                     Examples: '0.05f' (5%% of the reference), '500b' (500 base pairs).\n");
 	printf("  -t/--threads:      Number of OpenMP threads. Default 1.\n");
+	printf("  -E/--error-rate:   Per-base error rate for positions not in the error profile\n");
+	printf("                     (0 < rate < 0.75). Default 0.01. Use e.g. 1e-8 for error-free reads.\n");
 	printf("  -R/--write-reads:  Write merged read sequences to <prefix>.reads.\n");
 	printf("  -T/--toss-root-reads: Discard reads placed on the branches below the root\n");
 	printf("                     (written to <prefix>.tossed).\n");
@@ -7298,6 +7442,7 @@ int main(int argc, char *argv[])
 		{"reassign",     required_argument, 0, 'k'},
 		{"coverage",     required_argument, 0, 'C'},
 		{"threads",      required_argument, 0, 't'},
+		{"error-rate",   required_argument, 0, 'E'},
 		{"write-reads",  no_argument,       0, 'R'},
 		{"toss-root-reads",   no_argument,       0, 'T'},
 		{"toss-branches",     required_argument, 0, 'b'},
@@ -7305,7 +7450,7 @@ int main(int argc, char *argv[])
 		{"help",              no_argument,       0, 'h'},
 		{0, 0, 0, 0}
 	};
-	const char *short_opts = "a:q:l:p:n:m:e:o:A:c:r:k:C:t:Rb:TDh";
+	const char *short_opts = "a:q:l:p:n:m:e:o:A:c:r:k:C:t:E:Rb:TDh";
 
 	int opt, option_index = 0;
 	int seen_a=0, seen_q=0, seen_l=0, seen_p=0, seen_n=0,
@@ -7365,6 +7510,17 @@ int main(int argc, char *argv[])
 						fprintf(stderr, "Error: Fractional merge coverage threshold cannot be greater than 1.0.\n");
 						exit(1);
 					}
+				}
+				break;
+			}
+			case 'E': {
+				char *endptr_rate;
+				default_error_rate = strtod(optarg, &endptr_rate);
+				if (endptr_rate == optarg || *endptr_rate != '\0' || !(default_error_rate > 0.0) || !(default_error_rate < 0.75)) {
+					fprintf(stderr, "Error: --error-rate must be a number with 0 < rate < 0.75 (got %s).\n", optarg);
+					fprintf(stderr, "For (nearly) error-free reads use a small rate such as 1e-8; exactly 0 is not allowed\n");
+					fprintf(stderr, "because merged reads that disagree at a site would have zero likelihood.\n");
+					exit(1);
 				}
 				break;
 			}
@@ -7456,6 +7612,7 @@ int main(int argc, char *argv[])
 	fprintf(outfile, "num_trees=%lu\n", numTrees);
 	fprintf(outfile, "mode=%d\n", mode);
 	fprintf(outfile, "error_file=%s\n", errorfile);
+	fprintf(outfile, "error_rate=%g\n", default_error_rate);
 	fprintf(outfile, "all_trees=%d\n", allTrees);
 	fprintf(outfile, "compare_age=%f\n", compareAge);
 	fprintf(outfile, "merge_reads=%d\n", toMerge);

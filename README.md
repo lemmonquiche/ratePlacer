@@ -90,8 +90,10 @@ and prints the estimate, which should be close to 0.01:
 ```
 reads_used=3
 estimated_age=0.0077983053368832
-CI_lower=0.0031774245922622
-CI_upper=0.0124191860815042
+CI_lower=0.0031775633249988
+CI_upper=0.0124190473487676
+LR_CI_lower=0.0030636981712374
+LR_CI_upper=0.0123091935741976
 ```
 
 `reads_used=3` is expected. With `-r 1`, ratePlacer merges the reads on each branch into
@@ -187,7 +189,7 @@ ratePlacer takes three files describing the sample's reads:
   coordinates.
 - **Error profile** (`-e`): per-base nucleotide log-likelihoods that encode sequencing
   error and DNA damage. The file can be empty, in which case ratePlacer assumes a flat 1%
-  error rate.
+  error rate (set another rate with `-E`).
 
 The scripts in `scripts/` generate these files from mapped reads, including the damage
 estimation. [docs/pipeline.md](docs/pipeline.md) walks through the full pipeline used in
@@ -212,9 +214,16 @@ This writes `results/sample.summary` (the settings, `estimated_age`, `CI_lower` 
   tree's branch lengths. To convert to years, scale by a calibration. For example, if the
   ultrametric tree has root depth *D* (substitutions/site) and the root divergence is
   *T* years, then age in years = `estimated_age × T / D`.
-- **What the confidence interval covers.** The 95% interval comes from the observed Fisher
-  information. It conditions on the fixed reference tree, divergence calibration and
-  substitution model, so it is narrower than a Bayesian HPD that integrates over these.
+- **Two confidence intervals.** `CI_lower`/`CI_upper` is the 95% interval from the observed
+  Fisher information (the interval reported in the paper): estimate ± 1.96 SE, with
+  `CI_lower` truncated at 0, or `nan` with a warning if the curvature cannot be estimated.
+  `LR_CI_lower`/`LR_CI_upper` is the likelihood-ratio (profile) interval: every age whose
+  log-likelihood is within 1.92 of the maximum. The two agree when the likelihood is close to
+  quadratic, as with merged reads. When they differ, for example for estimates near zero or
+  with many short unmerged reads, the likelihood-ratio interval is the more accurate one.
+- **What the confidence intervals cover.** Both condition on the fixed reference tree,
+  divergence calibration and substitution model, so they are narrower than a Bayesian HPD
+  that integrates over these.
 - **An age near zero (~3×10⁻⁸)** is the smallest value ratePlacer can return. In our
   simulations, this happened when damage was not corrected: the damage-induced mismatches
   lengthen the ancient branches. Check the damage correction before trusting such a
@@ -241,6 +250,8 @@ See the Discussion of the paper for these and other limitations.
   including analysis modes, read placement, merging, threading and troubleshooting.
 - [docs/file_formats.md](docs/file_formats.md): input and output file formats, and how
   tree nodes are numbered.
+- [simulation/README.md](simulation/README.md): the paper's simulation study (Fig. 1,
+  Figs. S1–S2): sequence and read simulation, ratePlacer and BEAST X runs, and figures.
 
 ## Repository layout
 
@@ -250,7 +261,7 @@ example/         Simulated example dataset, its generator and run script
 docs/            Usage, file format and pipeline documentation
 scripts/         Pipeline scripts: reference building, read processing, damage estimation
                  and ratePlacer input generation (see docs/pipeline.md)
-simulation/      Simulation pipeline from the paper
+simulation/      Simulation study from the paper (see simulation/README.md)
 environment.yml  Conda environment for the pipeline scripts
 Makefile
 ```
